@@ -13,8 +13,8 @@
 - <a href="https://github.com/j4cke7/chained-beasts-thai/releases/download/v1.0.9-build26805118/Chained-Beasts-Thai-replace-en-26775394-v1.0.9.zip">Chained-Beasts-Thai-replace-en-26775394-v1.0.9.zip</a> (941 KiB) สำหรับ Steam branch <code>public</code> build 26775394
 
 <p align="center">
-<b>รุ่น 1.0.9</b> · อัปเดต 22 พ.ย. 2569 · ใช้กับ Steam (Windows) build 26805118<br>
-<sub>ใช้ลิงก์นี้เท่านั้น ปุ่ม Code สีเขียวของ GitHub ไม่ใช่ไฟล์ม็อด</sub>
+<b>รุ่น 1.0.9</b> · อัปเดต 22 พ.ย. 2569 · ใช้กับ Steam (Windows)<br>
+<sub>ใช้ลิงก์ในหน้านี้เท่านั้น ปุ่ม Code สีเขียวของ GitHub ไม่ใช่ไฟล์ม็อด</sub>
 </p>
 
 <p align="center">
