@@ -1,2 +1,2 @@
-d97826e6607651147ab74a348660f1f9d96564a3cd5e03034d03f573e78a923c  Chained-Beasts-Thai-replace-en-26805118-v1.0.9.zip
-89c321cc1a5fbfbc6500bb962e637920f5a6e13f815908d4626d2719d1e1f80d  Chained-Beasts-Thai-replace-en-26775394-v1.0.9.zip
+d5a8a347cdc2f6e40be483978bff211dfa5f713a86b25bceadd6776278efb8b0  Chained-Beasts-Thai-replace-en-26935803-v1.0.10.zip
+eb9ca38a49b06f639781830c8a47e3d6f55aeb0ca1d41c81e2884deb3a71f411  Chained-Beasts-Thai-replace-en-26940440-v1.0.10.zip

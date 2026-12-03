@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $maximumAssetBytes = 160 * 1024 * 1024
-$Game = @{Title='Chained Beasts'; Process='ChainedBeasts'; AppId='3569420'; Build='26152147'; AnyLocation=$false}
+$Game = @{Title='Chained Beasts'; Process='ChainedBeasts'; AppId='3569420'; Build='26935803'; AnyLocation=$false}
 # Shared installer steps. The game part sets $Game (Title, Process, AppId, Build, AnyLocation), $GameRoot and $maximumAssetBytes.
 function Assert-Hash($Value) {
     if ($Value -isnot [string] -or $Value -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid SHA-256 format.' }
@@ -47,10 +47,38 @@ function Assert-Identity($Identity) {
     Assert-Hash $Identity.sha256
     Assert-PositiveInteger $Identity.size $maximumAssetBytes
 }
-function Assert-Previous($Previous, [string]$PinnedJson) {
+function Read-PinnedList([string]$Json) {
     # Assign before @(): PowerShell 5.1 emits a parsed JSON array as one object, so @(ConvertFrom-Json '[]') has one element.
-    $pinned = ConvertFrom-Json $PinnedJson
-    $pinned = @($pinned)
+    $list = ConvertFrom-Json $Json
+    return ,@($list)
+}
+function ConvertTo-Map($Object) {
+    $map = @{}
+    foreach ($property in $Object.PSObject.Properties) { $map[$property.Name] = $property.Value }
+    return $map
+}
+# A new release always installs over an earlier one of the same mod, and its Uninstall removes any of them (user 2026-10-29).
+# A package names the earlier releases it knows (ui/shipped_releases.json at build time). What is installed counts as ours
+# only when its own evidence matches the current release or exactly one of those; anything else is refused unchanged.
+function Find-OwnRelease($Releases, [string]$Key, [string]$Value) {
+    $found = @(@($Releases) | Where-Object { $_.$Key -ceq $Value })
+    if ($found.Count -eq 1) { return $found[0] }
+    return $null
+}
+function Assert-OwnedFolder([string]$Directory, [hashtable]$Members, [string[]]$Extra = @(), [bool]$Partial = $false) {
+    # The folder holds exactly a release's files (name to SHA-256) plus the files its installer writes itself; Partial allows
+    # missing ones (an interrupted copy or removal).
+    Assert-SafePath $Directory
+    $items = @(Get-ChildItem -Force -LiteralPath $Directory)
+    foreach ($item in $items) {
+        Assert-SafePath $item.FullName
+        if ($item.PSIsContainer -or (!$Members.ContainsKey($item.Name) -and @($Extra) -cnotcontains $item.Name)) { throw "Owned folder holds a file this mod did not write: $($item.FullName). Nothing was changed." }
+        if ($Members.ContainsKey($item.Name) -and (Get-Sha $item.FullName) -cne $Members[$item.Name]) { throw "Changed file refused: $($item.Name) differs from the release that installed it. Nothing was changed." }
+    }
+    if (!$Partial -and $items.Count -ne $Members.Count + @($Extra).Count) { throw "Owned folder $Directory has missing files; it is left unchanged." }
+}
+function Assert-Previous($Previous, [string]$PinnedJson) {
+    $pinned = Read-PinnedList $PinnedJson
     $Previous = @($Previous)
     if ($Previous.Count -ne $pinned.Count) { throw 'Unsupported previous output identity.' }
     for ($i = 0; $i -lt $pinned.Count; $i++) {
@@ -259,9 +287,40 @@ function Expand-Delta([string]$SourcePath, [string]$StagePath, $member, [string]
 function Open-Shared([string]$Path) {
     return [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 }
-# $Plan: Target, Backup, Stage, BackupStage, Lock (full paths), Member (original/output/patch), Previous (earlier own outputs),
+function Assert-Known([string]$Path, [string]$Sha, $Identity) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf) -or (Get-Item -LiteralPath $Path).Length -ne $Identity.size -or $Sha -cne $Identity.sha256) {
+        throw "File missing or corrupt: $Path"
+    }
+}
+function Get-SeenSha([string]$Path, [hashtable]$Hashes) {
+    if (!$Hashes.ContainsKey($Path)) { $Hashes[$Path] = Get-Sha $Path }
+    return $Hashes[$Path]
+}
+function Get-DeltaRefusal([string]$Action, [string]$State, [bool]$BackupExists, [bool]$SteamChanged, $Plan) {
+    $name = [IO.Path]::GetFileName($Plan.Target)
+    if ($State -eq 'updated' -and !$SteamChanged) { return "$name is unknown or modified, and Steam does not report a newer build. The Thai backup is kept. Run Steam > Verify integrity of game files, then try again." }
+    if ($State -eq 'updated' -and $Action -eq 'Install') { return "$name changed in a Steam update; this release cannot patch it. Wait for an updated Thai release." }
+    # User 2026-10-28 met this after a test install made outside the installer; say how to recover.
+    if ($State -in 'patched','previous' -and !$BackupExists -and !$Plan.OriginalBackup) { return 'The game file is already modified and this mod has no backup of the original. In Steam: right-click the game > Properties > Installed Files > Verify integrity of game files, then run Install.cmd again.' }
+}
+# A build that writes several files gives one plan per file. Every file is checked in Status first, so a missing or unknown
+# file refuses before any file changes; then each is installed or restored in turn, and a rerun finishes an interrupted one.
+function Invoke-DeltaInstallSet($Plans) {
+    $hashes = @{}
+    $states = @(foreach ($plan in @($Plans)) { Invoke-DeltaInstall $plan 'Status' $hashes })
+    if ($Action -eq 'Status') { return ($states -join [Environment]::NewLine) }
+    for ($i = 0; $i -lt $states.Count; $i++) {
+        $seen = [regex]::Match($states[$i], '^State=(\w+); backup=(\w+); steam_changed=(\w+);').Groups
+        $refusal = Get-DeltaRefusal $Action $seen[1].Value ($seen[2].Value -eq 'True') ($seen[3].Value -eq 'True') @($Plans)[$i]
+        if ($refusal) { throw "$refusal Nothing was changed." }
+    }
+    return (@(foreach ($plan in @($Plans)) { Invoke-DeltaInstall $plan $Action $hashes }) -join [Environment]::NewLine)
+}
+# $Plan: Target, Backup, Stage, BackupStage, Lock (full paths), Member (original/output/patch), Previous (every earlier release's output),
 # PatchPath, Support (@{path; identity} the mod reads but never writes), OriginalBackup (optional), Suffix (Status/result tag).
-function Invoke-DeltaInstall($Plan) {
+# $Hashes: path -> sha256 the Status pass of this run read, so the second pass classifies without reading again; before any
+# change it re-reads the target under the operation lock and the backup once it holds it open.
+function Invoke-DeltaInstall($Plan, [string]$Mode = $Action, [hashtable]$Hashes = @{}) {
     $target = $Plan.Target; $backup = $Plan.Backup; $stage = $Plan.Stage; $backupStage = $Plan.BackupStage; $member = $Plan.Member
     foreach ($path in @($target,$backup,$stage,$backupStage,$Plan.Lock)) { Assert-SafePath $path }
     if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Game target file missing.' }
@@ -279,20 +338,23 @@ function Invoke-DeltaInstall($Plan) {
             $support += [pscustomobject]@{path=$file.path; full=$path; seen=$seen; tested=($seen -ceq $file.identity.sha256 -and (Get-Item -LiteralPath $path).Length -eq $file.identity.size)}
         }
         $changed = @($support | Where-Object { !$_.tested } | ForEach-Object { $_.path })
-        if ($changed.Count -and $Action -eq 'Install') { Write-Warning (($changed -join ', ') + ' differs from the tested build. Thai text may misbehave; run Uninstall if it does.') }
-        $targetSha = Get-Sha $target
-        if ($targetSha -ceq $member.original.sha256) { Assert-File $target $member.original; $state = 'original' }
-        elseif ($targetSha -ceq $member.output.sha256) { Assert-File $target $member.output; $state = 'patched' }
-        elseif (@($Plan.Previous | Where-Object { $_.sha256 -ceq $targetSha }).Count) {
-            # An earlier output of this program is replaced only from the verified original backup.
-            Assert-File $target @($Plan.Previous | Where-Object { $_.sha256 -ceq $targetSha })[0]; $state = 'previous'
-        }
-        else { $state = 'updated' }
+        if ($changed.Count -and $Mode -eq 'Install') { Write-Warning (($changed -join ', ') + ' differs from the tested build. Thai text may misbehave; run Uninstall if it does.') }
+        $targetSha = Get-SeenSha $target $Hashes
         $backupExists = Test-Path -LiteralPath $backup
-        if ($backupExists) { Assert-File $backup $member.original }
-        if ($Action -eq 'Status') { return "State=$state; backup=$backupExists; tested_support=$($changed.Count -eq 0); build=$($Game.Build)$($Plan.Suffix)" }
-        if ($state -eq 'updated' -and !$steam.Changed) { throw "$name is unknown or modified, and Steam does not report a newer build. The Thai backup is kept. Run Steam > Verify integrity of game files, then try again." }
-        if ($state -eq 'updated' -and $Action -eq 'Install') { throw "$name changed in a Steam update; this release cannot patch it. Wait for an updated Thai release." }
+        if ($backupExists) { Assert-Known $backup (Get-SeenSha $backup $Hashes) $member.original }
+        if ($targetSha -ceq $member.original.sha256) { Assert-Known $target $targetSha $member.original; $state = 'original' }
+        elseif ($targetSha -ceq $member.output.sha256) { Assert-Known $target $targetSha $member.output; $state = 'patched' }
+        elseif ($prior = Find-OwnRelease $Plan.Previous 'sha256' $targetSha) {
+            # An earlier release's output is replaced only from the verified original backup, on any Steam build label.
+            Assert-Known $target $targetSha $prior; $state = 'previous'
+        }
+        # Only this mod writes this backup, so beside it an unknown file on the same Steam build is an older release's
+        # output; it is rebuilt from the backup (user 2026-10-28: 1.0.5 refused a machine that had an older version).
+        elseif ($backupExists -and !$steam.Changed) { $state = 'previous' }
+        else { $state = 'updated' }
+        if ($Mode -eq 'Status') { return "State=$state; backup=$backupExists; steam_changed=$([bool]$steam.Changed); tested_support=$($changed.Count -eq 0); build=$($Game.Build)$($Plan.Suffix)" }
+        $refusal = Get-DeltaRefusal $Mode $state $backupExists $steam.Changed $Plan
+        if ($refusal) { throw $refusal }
         $lock = [IO.File]::Open($Plan.Lock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         if ($lock.Length -ne 0) { throw 'Unknown lock content; refusing ownership.' }
         if ((Get-Sha $target) -cne $targetSha) { throw 'Target changed before operation lock.' }
@@ -310,12 +372,8 @@ function Invoke-DeltaInstall($Plan) {
                 [IO.File]::Delete($temporary)
             }
         }
-        if ($state -ne 'original' -and !$backupExists) {
-            # User 2026-10-28 met this after a test install made outside the installer; say how to recover.
-            if (!$Plan.OriginalBackup) { throw 'The game file is already modified and this mod has no backup of the original. In Steam: right-click the game > Properties > Installed Files > Verify integrity of game files, then run Install.cmd again.' }
-            Assert-File $Plan.OriginalBackup $member.original
-        }
-        if ($Action -eq 'Uninstall' -and $state -eq 'original') { return 'Already original.' }
+        if ($state -ne 'original' -and !$backupExists) { Assert-File $Plan.OriginalBackup $member.original }
+        if ($Mode -eq 'Uninstall' -and $state -eq 'original') { return 'Already original.' }
         if (!$backupExists) {
             $source = if ($state -eq 'original') { $target } else { $Plan.OriginalBackup }
             $ownBackupStage = $true
@@ -326,9 +384,9 @@ function Invoke-DeltaInstall($Plan) {
         }
         $held += Open-Shared $backup
         Assert-File $backup $member.original
-        if ($Action -eq 'Install' -and $state -eq 'patched') { return 'Already installed.' }
+        if ($Mode -eq 'Install' -and $state -eq 'patched') { return 'Already installed.' }
         $ownStage = $true
-        if ($Action -eq 'Install') { Expand-Delta $backup $stage $member $Plan.PatchPath; $expected = $member.output }
+        if ($Mode -eq 'Install') { Expand-Delta $backup $stage $member $Plan.PatchPath; $expected = $member.output }
         else { [IO.File]::Copy($backup, $stage, $false); $expected = $member.original }
         Assert-File $stage $expected
         Assert-GameStopped
@@ -336,11 +394,10 @@ function Invoke-DeltaInstall($Plan) {
         foreach ($file in $support) {
             if ($file.seen -and (Get-Sha $file.full) -cne $file.seen) { throw "Game file changed during operation: $($file.path)" }
         }
-        Assert-File $backup $member.original
         [IO.File]::Replace($stage, $target, [NullString]::Value)
         $ownStage = $false
         Assert-File $target $expected
-        return "$Action complete. SHA256=$($expected.sha256)$($Plan.Suffix)"
+        return "$Mode complete. SHA256=$($expected.sha256)$($Plan.Suffix)"
     } finally {
         if ($ownStage -and [IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
         if ($ownBackupStage -and [IO.File]::Exists($backupStage)) { [IO.File]::Delete($backupStage) }
@@ -352,13 +409,13 @@ function Invoke-DeltaInstall($Plan) {
 try {
     $manifestPath = Join-Path $PSScriptRoot 'manifest.json'
     # Every identity the package may claim is pinned below; the manifest hash binds the rest, so a package cannot widen them.
-    if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf) -or (Get-Sha $manifestPath) -cne '361e1b5cbc2d42dd3b11702a8cb58909c7b9e00fcdf6161b605c795720e20de4') { throw 'Package manifest differs from the installer pin.' }
+    if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf) -or (Get-Sha $manifestPath) -cne '25d2f26c9d1ce6ee2818febfe360de6b0400cd945acee3f30543730e7461aba2') { throw 'Package manifest differs from the installer pin.' }
     $manifest = Read-Json $manifestPath
     Assert-Keys $manifest @('schema','buildid','appid','profile','mode','target','dll_path','asset','original_dll','test_only','runtime_proof','runtime_proof_source','static_verification','release_check','fonts')
     $member = $manifest.asset
     Assert-Keys $member @('original','output','patch')
     Assert-Keys $member.patch @('file','sha256','size','operations')
-    if ($manifest.schema -cne 'cb-thai-release-en-v1' -or $manifest.buildid -cne '26152147' -or $manifest.appid -cne '3569420' -or
+    if ($manifest.schema -cne 'cb-thai-release-en-v1' -or $manifest.buildid -cne '26935803' -or $manifest.appid -cne '3569420' -or
         $manifest.mode -cne 'replace:en' -or $manifest.dll_path -cne 'GameAssembly.dll' -or
         $manifest.target -cne 'ChainedBeasts_Data/resources.assets' -or $member.patch.file -cne 'resources.cbd') { throw 'Unsupported package manifest/path.' }
     if ($manifest.test_only -isnot [bool]) { throw 'Manifest test_only must be a boolean.' }
@@ -370,48 +427,60 @@ try {
         Assert-PositiveInteger $record.size $maximumAssetBytes
     }
     Assert-PositiveInteger $member.patch.operations 1000000
-    if ($member.output.sha256 -cne 'c882bc713fa5376abd2a3587f7bab07807996f2a3079b7ab205544962872846c' -or $member.output.size -ne 121035252 -or
-        $member.patch.sha256 -cne '6c140d83c20e174ebd4455b7a64b6ac1ce7a7bcd97685709e59c72f033031367' -or $member.patch.size -ne 3229071 -or
+    if ($member.output.sha256 -cne '3013a5fcbc1b2757668eba9cbb4e3ceba1d78d2c6fb5f0451c0484f730d26547' -or $member.output.size -ne 152907044 -or
+        $member.patch.sha256 -cne '9a11d888cab9d57bae1e019f754d2704c62123ad5b3c73a4fe20f14b685e8ee0' -or $member.patch.size -ne 3657487 -or
         $member.patch.operations -ne 11) { throw 'Package output or patch identity differs from the installer pins.' }
     if ($member.patch.size -lt 29 -or $member.patch.operations -gt [Math]::Floor(($member.patch.size - 12) / 17)) {
         throw 'Invalid operation count/patch size.'
     }
-    if ($manifest.test_only) {
+    $runtimeTest = $manifest.test_only -and $manifest.profile -ceq 'test'; if ($runtimeTest) { Write-Warning 'TEST PACKAGE: for the in-game check only, not a release.' }
+    if ($manifest.test_only -and !$runtimeTest) {
         if (!$AllowTestPackage -or $manifest.profile -cne 'synthetic-fixture' -or
             $member.original.sha256 -cne '2e2489566f66ca46e96548a3f159d9752ebb31a8cfa613b9753894fd7da560e5' -or $member.original.size -ne 528 -or
             $manifest.original_dll.sha256 -cne '6b4e935cf89342d785fb5873a99feca4bac88aacafef43f4704671fff4a04492' -or $manifest.original_dll.size -ne 200 -or
             $null -ne $manifest.runtime_proof -or $null -ne $manifest.runtime_proof_source -or
             $null -ne $manifest.static_verification -or $null -ne $manifest.release_check) { throw 'Unsupported synthetic fixture profile.' }
     }
-    if (!$manifest.test_only) {
-        if ($manifest.profile -cne 'production' -or $member.original.size -ne 120316364 -or
-            $member.original.sha256 -cne '7cbe524a07847be4918358e13bdd9b01076e3a71182ac1a7b856350844991284' -or
-            $manifest.original_dll.size -ne 87522304 -or $manifest.original_dll.sha256 -cne 'ba3ef02fa87da4c41bb27d7610539c9578132204f0fb5713833e2ef93415ce29') { throw 'Unsupported production original identities.' }
+    if (!$manifest.test_only -or $runtimeTest) {
+        if (($manifest.profile -cne 'production' -and !$runtimeTest) -or $member.original.size -ne 152170412 -or
+            $member.original.sha256 -cne 'fce7b4458ffcf010e6f07f8b630f5df1730d6f64bbf92877e13fdeef6ec3571b' -or
+            $manifest.original_dll.size -ne 88303104 -or $manifest.original_dll.sha256 -cne '233b6267498bcc0becc096c87e2d543c1c8bdf06caf0d529b74814a29ff87e53') { throw 'Unsupported production original identities.' }
+        if ($runtimeTest) { if ($null -ne $manifest.runtime_proof -or $null -ne $manifest.runtime_proof_source) { throw 'A test package carries no runtime proof.' } } else {
         $proof = $manifest.runtime_proof
-        Assert-Keys $proof @('schema','buildid','release','provenance','evidence','english_selection_displays_thai','restart_persistence','another_original_language','rendering_smoke')
+        $waived = $null -ne $proof -and $proof -is [pscustomobject] -and @($proof.PSObject.Properties.Name) -ccontains 'schema' -and $proof.schema -ceq 'cb-thai-runtime-waiver-en-v1'
+        # A waived release carries the user's decision to skip the in-game check instead of four observed outcomes.
+        if ($waived) { Assert-Keys $proof @('schema','buildid','release','reason','user_words','date') }
+        else { Assert-Keys $proof @('schema','buildid','release','provenance','evidence','english_selection_displays_thai','restart_persistence','another_original_language','rendering_smoke') }
         Assert-Keys $proof.release @('asset','original_dll')
         Assert-Keys $proof.release.asset @('original','output')
         Assert-Identity $proof.release.asset.original
         Assert-Identity $proof.release.asset.output
         Assert-Identity $proof.release.original_dll
-        if ($proof.schema -cne 'cb-thai-runtime-attestation-en-v1' -or $proof.buildid -cne $manifest.buildid -or
+        if (($proof.schema -cne 'cb-thai-runtime-attestation-en-v1' -and !$waived) -or $proof.buildid -cne $manifest.buildid -or
             $proof.release.asset.original.sha256 -cne $member.original.sha256 -or $proof.release.asset.original.size -ne $member.original.size -or
             $proof.release.asset.output.sha256 -cne $member.output.sha256 -or $proof.release.asset.output.size -ne $member.output.size -or
             $proof.release.original_dll.sha256 -cne $manifest.original_dll.sha256 -or $proof.release.original_dll.size -ne $manifest.original_dll.size) { throw 'Runtime attestation missing or mismatched.' }
-        foreach ($outcome in @($proof.english_selection_displays_thai,$proof.restart_persistence,$proof.another_original_language,$proof.rendering_smoke)) { Assert-TrueBoolean $outcome }
-        Assert-Keys $proof.provenance @('observer','observed_at','method')
-        foreach ($value in @($proof.provenance.observer,$proof.provenance.observed_at,$proof.provenance.method)) {
-            if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Runtime attestation provenance missing.' }
-        }
-        if (@($proof.evidence).Count -lt 1) { throw 'Runtime attestation evidence missing.' }
-        foreach ($evidence in @($proof.evidence)) {
-            Assert-Keys $evidence @('reference','sha256')
-            Assert-Hash $evidence.sha256
-            if ($evidence.reference -isnot [string] -or [string]::IsNullOrWhiteSpace($evidence.reference)) { throw 'Runtime evidence reference missing.' }
+        if ($waived) {
+            foreach ($value in @($proof.reason,$proof.user_words,$proof.date)) {
+                if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Runtime waiver reason, words or date missing.' }
+            }
+        } else {
+            foreach ($outcome in @($proof.english_selection_displays_thai,$proof.restart_persistence,$proof.another_original_language,$proof.rendering_smoke)) { Assert-TrueBoolean $outcome }
+            Assert-Keys $proof.provenance @('observer','observed_at','method')
+            foreach ($value in @($proof.provenance.observer,$proof.provenance.observed_at,$proof.provenance.method)) {
+                if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Runtime attestation provenance missing.' }
+            }
+            if (@($proof.evidence).Count -lt 1) { throw 'Runtime attestation evidence missing.' }
+            foreach ($evidence in @($proof.evidence)) {
+                Assert-Keys $evidence @('reference','sha256')
+                Assert-Hash $evidence.sha256
+                if ($evidence.reference -isnot [string] -or [string]::IsNullOrWhiteSpace($evidence.reference)) { throw 'Runtime evidence reference missing.' }
+            }
         }
         Assert-Hash $manifest.runtime_proof_source.sha256
         Assert-Keys $manifest.runtime_proof_source @('reference','sha256')
         if ([string]::IsNullOrWhiteSpace($manifest.runtime_proof_source.reference)) { throw 'Runtime proof reference missing.' }
+        }
         $verification = $manifest.static_verification
         Assert-TrueBoolean $verification.result.ok
         Assert-Hash $verification.verifier_sha256
@@ -427,14 +496,17 @@ try {
     $GameRoot = [IO.Path]::GetFullPath($GameRoot).TrimEnd([char[]]@('\','/'))
     Assert-SafePath $GameRoot
     Assert-GameStopped
-    if ($manifest.test_only -and ((Test-Path -LiteralPath (Join-Path $GameRoot 'ChainedBeasts.exe')) -or
+    if ($manifest.test_only -and !$runtimeTest -and ((Test-Path -LiteralPath (Join-Path $GameRoot 'ChainedBeasts.exe')) -or
         ![IO.File]::Exists((Join-Path $GameRoot '.cb-synthetic-fixture')) -or
         [IO.File]::ReadAllText((Join-Path $GameRoot '.cb-synthetic-fixture')) -cne 'cb-replace-en-synthetic-v1')) { throw 'Synthetic fixture root required without game executable.' }
+    # Every earlier release's output (ui/shipped_releases.json at build time), replaced from the verified backup on any Steam label.
+    $previous = Read-PinnedList '[]'
+    foreach ($prior in $previous) { Assert-Identity $prior }
     $data = Join-Path $GameRoot 'ChainedBeasts_Data'
     Write-Output (Invoke-DeltaInstall @{
-        Target = Join-Path $data 'resources.assets'; Backup = Join-Path $data '.cb-thai-en-original-26152147.bak'
+        Target = Join-Path $data 'resources.assets'; Backup = Join-Path $data '.cb-thai-en-original-26935803.bak'
         Stage = Join-Path $data '.cb-thai-en-stage.tmp'; BackupStage = Join-Path $data '.cb-thai-en-backup.tmp'; Lock = Join-Path $data '.cb-thai.lock'
-        Member = $member; Previous = @(); PatchPath = $patchPath; OriginalBackup = $OriginalBackup; Suffix = ''
+        Member = $member; Previous = $previous; PatchPath = $patchPath; OriginalBackup = $OriginalBackup; Suffix = ''
         Support = @(@{path = 'GameAssembly.dll'; identity = $manifest.original_dll})
     })
 } catch {
