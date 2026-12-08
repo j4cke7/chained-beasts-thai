@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $maximumAssetBytes = 160 * 1024 * 1024
-$Game = @{Title='Chained Beasts'; Process='ChainedBeasts'; AppId='3569420'; Build='27144663'; AnyLocation=$false}
+$Game = @{Title='Chained Beasts'; Process='ChainedBeasts'; AppId='3569420'; Build='27223129'; AnyLocation=$false}
 # Shared installer steps. The game part sets $Game (Title, Process, AppId, Build, AnyLocation), $GameRoot and $maximumAssetBytes.
 function Assert-Hash($Value) {
     if ($Value -isnot [string] -or $Value -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid SHA-256 format.' }
@@ -409,13 +409,13 @@ function Invoke-DeltaInstall($Plan, [string]$Mode = $Action, [hashtable]$Hashes 
 try {
     $manifestPath = Join-Path $PSScriptRoot 'manifest.json'
     # Every identity the package may claim is pinned below; the manifest hash binds the rest, so a package cannot widen them.
-    if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf) -or (Get-Sha $manifestPath) -cne '9ed9c057420b9737723847e8be9d9eef2784def3d65edc4922ecaa5c4c9beb76') { throw 'Package manifest differs from the installer pin.' }
+    if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf) -or (Get-Sha $manifestPath) -cne '32a2f510708d69b53ec74a306b5da8f1fcb882fb3ecefb30502f9aacbd4695cc') { throw 'Package manifest differs from the installer pin.' }
     $manifest = Read-Json $manifestPath
     Assert-Keys $manifest @('schema','buildid','appid','profile','mode','target','dll_path','asset','original_dll','test_only','runtime_proof','runtime_proof_source','static_verification','release_check','fonts')
     $member = $manifest.asset
     Assert-Keys $member @('original','output','patch')
     Assert-Keys $member.patch @('file','sha256','size','operations')
-    if ($manifest.schema -cne 'cb-thai-release-en-v1' -or $manifest.buildid -cne '27144663' -or $manifest.appid -cne '3569420' -or
+    if ($manifest.schema -cne 'cb-thai-release-en-v1' -or $manifest.buildid -cne '27223129' -or $manifest.appid -cne '3569420' -or
         $manifest.mode -cne 'replace:en' -or $manifest.dll_path -cne 'GameAssembly.dll' -or
         $manifest.target -cne 'ChainedBeasts_Data/resources.assets' -or $member.patch.file -cne 'resources.cbd') { throw 'Unsupported package manifest/path.' }
     if ($manifest.test_only -isnot [bool]) { throw 'Manifest test_only must be a boolean.' }
@@ -427,8 +427,8 @@ try {
         Assert-PositiveInteger $record.size $maximumAssetBytes
     }
     Assert-PositiveInteger $member.patch.operations 1000000
-    if ($member.output.sha256 -cne '40efd27cf53f1a8e48189acb6abed2a2f6f922d0819b871c837852b8bd8f17d5' -or $member.output.size -ne 160113476 -or
-        $member.patch.sha256 -cne '3baa061ba5316c04281e22751d2fdc33566597572fe65dafbf2a8cdbf2583861' -or $member.patch.size -ne 3668383 -or
+    if ($member.output.sha256 -cne 'efe9ef1f6657a48b2caa6ade79ee785d7e3a73dd662b153a82dc428b59b82798' -or $member.output.size -ne 160116052 -or
+        $member.patch.sha256 -cne 'e17cf48eab2dd4e150c07e2b840afc428de8a1ffcccb95451386cb496e12186b' -or $member.patch.size -ne 3668799 -or
         $member.patch.operations -ne 11) { throw 'Package output or patch identity differs from the installer pins.' }
     if ($member.patch.size -lt 29 -or $member.patch.operations -gt [Math]::Floor(($member.patch.size - 12) / 17)) {
         throw 'Invalid operation count/patch size.'
@@ -442,9 +442,9 @@ try {
             $null -ne $manifest.static_verification -or $null -ne $manifest.release_check) { throw 'Unsupported synthetic fixture profile.' }
     }
     if (!$manifest.test_only -or $runtimeTest) {
-        if (($manifest.profile -cne 'production' -and !$runtimeTest) -or $member.original.size -ne 159375980 -or
-            $member.original.sha256 -cne '3ace0635bd6331a3e2c2af8583ae2748a23ad2d2be87fe3ad0435297880a3bf2' -or
-            $manifest.original_dll.size -ne 89189376 -or $manifest.original_dll.sha256 -cne 'd922c791af96fa1d08677917f940dc459eaa43bd9de909963596ba994ac329bf') { throw 'Unsupported production original identities.' }
+        if (($manifest.profile -cne 'production' -and !$runtimeTest) -or $member.original.size -ne 159378556 -or
+            $member.original.sha256 -cne 'e02511ed57f8001a6305f903bd9b374b2834fa538ba5866b6d7858b0c68b6f7f' -or
+            $manifest.original_dll.size -ne 89211392 -or $manifest.original_dll.sha256 -cne '4bec758769b488406af1293968e7bac9f2cecf1af9956b5ef6a68f2fc577d0ba') { throw 'Unsupported production original identities.' }
         if ($runtimeTest) { if ($null -ne $manifest.runtime_proof -or $null -ne $manifest.runtime_proof_source) { throw 'A test package carries no runtime proof.' } } else {
         $proof = $manifest.runtime_proof
         $waived = $null -ne $proof -and $proof -is [pscustomobject] -and @($proof.PSObject.Properties.Name) -ccontains 'schema' -and $proof.schema -ceq 'cb-thai-runtime-waiver-en-v1'
@@ -508,7 +508,7 @@ try {
     # operation lock: it is renamed to this build's backup when that is missing, and a duplicate is removed only when this
     # build's backup is verified, so the folder holds exactly this release's install. Status and a folder with no other
     # backup are left as they are; a link is never taken.
-    $ownName = '.cb-thai-en-original-27144663.bak'
+    $ownName = '.cb-thai-en-original-27223129.bak'
     $ownBackup = Join-Path $data $ownName
     $lockPath = Join-Path $data '.cb-thai.lock'
     $others = @(if (Test-Path -LiteralPath $data -PathType Container) { Get-ChildItem -LiteralPath $data -Filter '.cb-thai-en-original-*.bak' -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -cne $ownName } })
