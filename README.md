@@ -9,16 +9,16 @@
 
 เลือก ZIP ตาม Steam branch ที่ติดตั้งอยู่ (Steam > คลิกขวาที่เกม > Properties > Betas) ตัวติดตั้งไม่ยอมลงบน build อื่น
 
-- <a href="https://github.com/j4cke7/chained-beasts-thai/releases/download/v1.0.12-build27223129/Chained-Beasts-Thai-replace-en-27223129-v1.0.12.zip">Chained-Beasts-Thai-replace-en-27223129-v1.0.12.zip</a> (1.0 MiB) สำหรับ Steam branch <code>beta</code> build 27223129
-- <a href="https://github.com/j4cke7/chained-beasts-thai/releases/download/v1.0.12-build27223129/Chained-Beasts-Thai-replace-en-26940440-v1.0.12.zip">Chained-Beasts-Thai-replace-en-26940440-v1.0.12.zip</a> (1.0 MiB) สำหรับ Steam branch <code>public</code> build 26940440
+- <a href="https://github.com/j4cke7/chained-beasts-thai/releases/download/v1.0.13-build27464573/Chained-Beasts-Thai-replace-en-27464573-v1.0.13.zip">Chained-Beasts-Thai-replace-en-27464573-v1.0.13.zip</a> (1.0 MiB) สำหรับ Steam branch <code>beta</code> build 27464573
+- <a href="https://github.com/j4cke7/chained-beasts-thai/releases/download/v1.0.13-build27464573/Chained-Beasts-Thai-replace-en-27464568-v1.0.13.zip">Chained-Beasts-Thai-replace-en-27464568-v1.0.13.zip</a> (1.0 MiB) สำหรับ Steam branch <code>public</code> build 27464568
 
 <p align="center">
-<b>รุ่น 1.0.12</b> · อัปเดต 8 ธ.ค. 2569 · ใช้กับ Steam (Windows)<br>
+<b>รุ่น 1.0.13</b> · อัปเดต 19 ธ.ค. 2569 · ใช้กับ Steam (Windows)<br>
 <sub>ใช้ลิงก์ในหน้านี้เท่านั้น ปุ่ม Code สีเขียวของ GitHub ไม่ใช่ไฟล์ม็อด</sub>
 </p>
 
 <p align="center">
-<a href="#ติดตั้ง">วิธีติดตั้ง</a> · <a href="https://github.com/j4cke7/chained-beasts-thai/releases/tag/v1.0.12-build27223129">มีอะไรใหม่</a> · <a href="https://store.steampowered.com/app/3569420/Chained_Beasts/">หน้าเกมบน Steam</a> · <a href="https://github.com/j4cke7/chained-beasts-thai/issues">แจ้งปัญหา</a> · <a href="https://github.com/j4cke7">ม็อดเกมอื่น</a>
+<a href="#ติดตั้ง">วิธีติดตั้ง</a> · <a href="https://github.com/j4cke7/chained-beasts-thai/releases/tag/v1.0.13-build27464573">มีอะไรใหม่</a> · <a href="https://store.steampowered.com/app/3569420/Chained_Beasts/">หน้าเกมบน Steam</a> · <a href="https://github.com/j4cke7/chained-beasts-thai/issues">แจ้งปัญหา</a> · <a href="https://github.com/j4cke7">ม็อดเกมอื่น</a>
 </p>
 
 ## ติดตั้ง
@@ -46,8 +46,8 @@
 <summary><b>ตรวจไฟล์และสัญญาอนุญาต</b></summary>
 
 - ตัวติดตั้งเป็นสคริปต์ PowerShell ที่อ่านได้: [Patch.ps1](source/Patch.ps1)
-- SHA-256 ของ `Chained-Beasts-Thai-replace-en-27223129-v1.0.12.zip`: `4344df04b1341c2a1098acb972e76d45764c6df5a514bad1cf917e1d3c3d3366`
-- SHA-256 ของ `Chained-Beasts-Thai-replace-en-26940440-v1.0.12.zip`: `ea900710ccdab2f91cd4311391b6829f4e95b6106fb641aa653cc6f2aee980d1`
+- SHA-256 ของ `Chained-Beasts-Thai-replace-en-27464573-v1.0.13.zip`: `f7e0e140fd87c03782670d06d67b7c9290f91a2ea64f37c0fcace2b14b0d4461`
+- SHA-256 ของ `Chained-Beasts-Thai-replace-en-27464568-v1.0.13.zip`: `4eaece91fba2b348245281c2b4db9fa52eeb392937e7db496d581d929a9b592e`
 - [สัญญาอนุญาตฟอนต์](licenses/): Chakra Petch, Kanit, Sarabun ใช้ SIL OFL
 
 </details>
